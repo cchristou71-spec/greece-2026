@@ -356,6 +356,162 @@
   </div>
 </header>
 
+<!-- JOURNAL -->
+<style>
+#jn-modal{display:none;position:fixed;inset:0;background:#f4f1ea;z-index:1100;overflow-y:auto;font-family:Montserrat,sans-serif;color:var(--navy)}
+#jn-modal.show{display:block}
+#jn-box{max-width:720px;margin:0 auto;padding:16px 14px 80px}
+.jn-top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.jn-top h2{font-family:'Playfair Display',serif;font-size:1.25rem;flex:1;margin:0}
+.jn-btn{border:none;border-radius:10px;padding:10px 14px;font-weight:700;font-size:.8rem;cursor:pointer;background:var(--navy);color:var(--gold);font-family:inherit}
+.jn-btn.alt{background:#fff;color:var(--navy);border:1.5px solid #dde4ec}
+.jn-row{background:#fff;border-radius:12px;padding:14px;margin-bottom:10px;cursor:pointer;box-shadow:0 1px 6px rgba(0,0,0,.07)}
+.jn-row b{display:block}.jn-row small{color:#778}
+.jn-card{background:#fff;border-radius:14px;padding:14px;margin-bottom:14px;box-shadow:0 1px 8px rgba(0,0,0,.08)}
+.jn-card input,.jn-card textarea,.jn-new input,.jn-card select{width:100%;box-sizing:border-box;border:1px solid #dde4ec;border-radius:8px;padding:8px 10px;font-family:inherit;font-size:.85rem;color:var(--navy)}
+.jn-loc{font-weight:700;font-size:1rem!important;margin-bottom:8px}
+.jn-dates{display:flex;gap:8px;margin-bottom:8px}
+.jn-card textarea{min-height:90px;resize:vertical;margin-bottom:8px}
+.jn-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-bottom:8px}
+.jn-ph{position:relative}.jn-ph img{width:100%;height:96px;object-fit:cover;border-radius:8px;display:block}
+.jn-ph select{margin-top:3px;padding:3px!important;font-size:.68rem!important}
+.jn-x{position:absolute;top:3px;right:3px;background:rgba(0,0,0,.6);color:#fff;border:none;border-radius:50%;width:22px;height:22px;cursor:pointer}
+.jn-new{background:#fff;border-radius:12px;padding:12px;margin-bottom:12px;display:none}.jn-new input{margin-bottom:8px}
+#jn-status{font-size:.7rem;color:#778}
+#jn-lb{display:none;position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:1200;align-items:center;justify-content:center}
+#jn-lb.show{display:flex}#jn-lb img{max-width:95%;max-height:92%}
+</style>
+<div id="jn-modal"><div id="jn-box"></div></div>
+<div id="jn-lb" onclick="this.classList.remove('show')"><img id="jn-lb-img"></div>
+<script>
+var JN={cur:null,data:null,ok:false,timer:null,manual:[],manualOk:false};
+var JN_IDX='_journal_trips';
+function jnEsc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function jnGet(id,cb){fetch(API_BASE+'?id=eq.'+encodeURIComponent(id)+'&select=data',{headers:apiHeaders()}).then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(rows){cb(true,rows&&rows[0]&&rows[0].data||null);}).catch(function(){cb(false,null);});}
+function jnPut(id,data,cb){fetch(API_BASE,{method:'POST',headers:apiHeaders({'Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify({id:id,data:data,updated_at:new Date().toISOString()})}).then(function(r){cb&&cb(r.ok);}).catch(function(){cb&&cb(false);});}
+function jnShow(h){document.getElementById('jn-box').innerHTML=h;}
+function jnFmt(d){return d?fmtDate(d):'';}
+function jnRange(a,b){return a&&b&&a!==b?jnFmt(a)+' – '+jnFmt(b):jnFmt(a||b);}
+function jnId(){return 's'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+
+function openJournalList(){
+  document.getElementById('jn-modal').classList.add('show');
+  jnShow('<p style="text-align:center;color:#778">Loading…</p>');
+  jnGet(JN_IDX,function(ok,d){
+    JN.manualOk=ok;JN.manual=(d&&d.trips)||[];
+    var h='<div class="jn-top"><button class="jn-btn alt" onclick="closeJournal()">← Back</button><h2>📖 Holiday Journal</h2></div>';
+    h+='<button class="jn-btn" style="width:100%;margin-bottom:12px" onclick="document.getElementById(\'jn-new\').style.display=\'block\'">➕ Journal-only trip (not in itinerary)</button>';
+    h+='<div class="jn-new" id="jn-new"><input id="jn-nn" placeholder="Trip name, e.g. Switzerland 2024"><div class="jn-dates"><input type="date" id="jn-ns"><input type="date" id="jn-ne"></div><button class="jn-btn" onclick="jnCreateTrip()">Create</button></div>';
+    if(!ok)h+='<p style="color:#c0392b;font-size:.8rem">Couldn\'t reach the database — journal-only trips unavailable right now.</p>';
+    var all=getAllTrips().map(function(t){return {id:t.id,name:t.tripName,manual:false,t:t};}).concat(JN.manual.map(function(t){return {id:t.id,name:t.name,manual:true,t:t,range:jnRange(t.start,t.end)};}));
+    if(!all.length)h+='<p style="color:#778;text-align:center">No trips yet.</p>';
+    all.forEach(function(x){h+='<div class="jn-row" onclick="openJournal(\''+x.id+'\','+x.manual+')"><b>'+jnEsc(x.name)+'</b><small>'+(x.manual?'Journal-only '+jnEsc(x.range||''):'From itinerary')+'</small></div>';});
+    jnShow(h);
+  });
+}
+function closeJournal(){jnFlush();document.getElementById('jn-modal').classList.remove('show');}
+function jnCreateTrip(){
+  if(!JN.manualOk){showToast('Can\'t save right now — try again');return;}
+  var n=document.getElementById('jn-nn').value.trim();if(!n){showToast('Enter a trip name');return;}
+  JN.manual.push({id:'jt'+jnId(),name:n,start:document.getElementById('jn-ns').value,end:document.getElementById('jn-ne').value});
+  jnPut(JN_IDX,{trips:JN.manual},function(){openJournalList();});
+}
+function jnItinStops(trip,cb){
+  var t=trip.t,ids=[t.g1DbId||'UK'];if(t.groupCount===2&&t.g2DbId)ids.push(t.g2DbId);
+  (function next(i){
+    if(i>=ids.length)return cb([]);
+    jnGet(ids[i],function(ok,d){
+      var st=[];
+      if(d){for(var n=1;n<=(d._hotelCount||0)+2;n++){
+        var nm=d['ht'+n+'-name']||'',lc=d['ht'+n+'-location']||nm,ci=d['ht'+n+'-checkin']||'',co=d['ht'+n+'-checkout']||'';
+        if(lc||ci)st.push({src:'ht'+n,loc:lc,from:ci,to:co});
+      }}
+      if(st.length)cb(st);else next(i+1);
+    });
+  })(0);
+}
+function openJournal(id,manual){
+  var trip=manual?{id:id,manual:true,t:JN.manual.filter(function(m){return m.id===id;})[0]}:{id:id,t:getTripById(id)};
+  if(!trip.t)return;
+  JN.cur=trip;JN.ok=false;
+  jnShow('<p style="text-align:center;color:#778">Loading journal…</p>');
+  jnGet('journal_'+id,function(ok,saved){
+    var finish=function(auto){
+      var d=saved||{stops:[]};d.stops=d.stops||[];
+      auto.forEach(function(a){
+        var e=d.stops.filter(function(s){return s.src===a.src;})[0];
+        if(!e){d.stops.push({id:jnId(),src:a.src,loc:a.loc,from:a.from,to:a.to,text:'',photos:[]});}
+        else if(!e.locked){e.loc=a.loc;e.from=a.from;e.to=a.to;}
+      });
+      d.stops=d.stops.filter(function(s){return !s.src||!auto.length||auto.some(function(a){return a.src===s.src;})||s.text||(s.photos&&s.photos.length);});
+      d.stops.sort(function(a,b){return (a.from||'9999').localeCompare(b.from||'9999');});
+      JN.data=d;JN.ok=ok;renderJournal();
+    };
+    if(manual)finish([]);else jnItinStops(trip,finish);
+  });
+}
+function jnDays(s){
+  var o=[];if(!s.from)return o;
+  var a=new Date(s.from+'T00:00:00Z'),b=new Date((s.to||s.from)+'T00:00:00Z'),i=0;
+  while(a<=b&&i<62){o.push(a.toISOString().slice(0,10));a=new Date(a.getTime()+864e5);i++;}
+  return o;
+}
+function renderJournal(){
+  var name=JN.cur.manual?JN.cur.t.name:JN.cur.t.tripName;
+  var h='<div class="jn-top"><button class="jn-btn alt" onclick="closeJournal();openJournalList()">← Journals</button><h2>'+jnEsc(name)+'</h2></div><div id="jn-status">'+(JN.ok?'':'⚠️ Couldn\'t load saved journal — editing disabled to protect it. Close and retry.')+'</div>';
+  JN.data.stops.forEach(function(s){
+    h+='<div class="jn-card"><input class="jn-loc" value="'+jnEsc(s.loc)+'" placeholder="Location" oninput="jnSet(\''+s.id+'\',\'loc\',this.value,1)">'
+     +'<div class="jn-dates"><input type="date" value="'+jnEsc(s.from)+'" onchange="jnSet(\''+s.id+'\',\'from\',this.value,1,1)"><input type="date" value="'+jnEsc(s.to)+'" onchange="jnSet(\''+s.id+'\',\'to\',this.value,1,1)"></div>'
+     +'<textarea placeholder="What did you do?" oninput="jnSet(\''+s.id+'\',\'text\',this.value)">'+jnEsc(s.text)+'</textarea><div class="jn-photos">';
+    var days=jnDays(s);
+    (s.photos||[]).forEach(function(p,pi){
+      h+='<div class="jn-ph"><img src="'+p.d+'" onclick="jnLb('+"'"+s.id+"',"+pi+')"><button class="jn-x" onclick="jnDelPhoto(\''+s.id+'\','+pi+')">×</button>';
+      if(days.length>1){h+='<select onchange="jnTag(\''+s.id+'\','+pi+',this.value)"><option value="">Day…</option>'+days.map(function(d){return '<option value="'+d+'"'+(p.day===d?' selected':'')+'>'+jnFmt(d).slice(0,6)+'</option>';}).join('')+'</select>';}
+      else if(p.day)h+='';
+      h+='</div>';
+    });
+    h+='</div><label class="jn-btn alt" style="display:inline-block">📷 Add photos<input type="file" accept="image/*" multiple style="display:none" onchange="jnAddPhotos(\''+s.id+'\',this)"></label> '
+     +'<button class="jn-btn alt" style="color:#c0392b" onclick="jnDelStop(\''+s.id+'\')">🗑 Remove stop</button></div>';
+  });
+  h+='<button class="jn-btn" style="width:100%" onclick="jnAddStop()">➕ Add stop</button>';
+  jnShow(h);
+}
+function jnStop(id){return JN.data.stops.filter(function(s){return s.id===id;})[0];}
+function jnSet(id,k,v,lock,rerender){
+  if(!JN.ok)return;var s=jnStop(id);if(!s)return;s[k]=v;if(lock&&s.src)s.locked=true;
+  jnChanged();if(rerender)renderJournal();
+}
+function jnAddStop(){if(!JN.ok)return;JN.data.stops.push({id:jnId(),loc:'',from:'',to:'',text:'',photos:[]});jnChanged();renderJournal();}
+function jnDelStop(id){if(!JN.ok||!confirm('Remove this stop and its photos from the journal?'))return;JN.data.stops=JN.data.stops.filter(function(s){return s.id!==id;});jnChanged();renderJournal();}
+function jnDelPhoto(id,i){if(!JN.ok)return;jnStop(id).photos.splice(i,1);jnChanged();renderJournal();}
+function jnTag(id,i,v){if(!JN.ok)return;jnStop(id).photos[i].day=v;jnChanged();}
+function jnLb(id,i){document.getElementById('jn-lb-img').src=jnStop(id).photos[i].d;document.getElementById('jn-lb').classList.add('show');}
+function jnShrink(file,cb){
+  var r=new FileReader();
+  r.onload=function(){var im=new Image();im.onload=function(){
+    var sc=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');
+    c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    cb(c.toDataURL('image/jpeg',0.7));};
+    im.onerror=function(){cb(null);};im.src=r.result;};
+  r.onerror=function(){cb(null);};r.readAsDataURL(file);
+}
+function jnAddPhotos(id,inp){
+  if(!JN.ok)return;var files=Array.prototype.slice.call(inp.files),s=jnStop(id);if(!s||!files.length)return;
+  showToast('Adding '+files.length+' photo(s)…');
+  (function next(i){
+    if(i>=files.length){jnChanged();renderJournal();
+      if(JSON.stringify(JN.data).length>4500000)showToast('⚠️ Journal is getting large — consider fewer photos');return;}
+    jnShrink(files[i],function(d){if(d)s.photos.push({d:d,day:''});else showToast('Couldn\'t read '+files[i].name);next(i+1);});
+  })(0);
+}
+function jnStatus(t){var e=document.getElementById('jn-status');if(e)e.textContent=t;}
+function jnChanged(){jnStatus('Saving…');clearTimeout(JN.timer);JN.timer=setTimeout(jnFlush,1200);}
+function jnFlush(){
+  if(!JN.timer||!JN.ok||!JN.cur)return;clearTimeout(JN.timer);JN.timer=null;
+  jnPut('journal_'+JN.cur.id,JN.data,function(ok){jnStatus(ok?'Saved ✓':'⚠️ Save failed — check connection and edit again');});
+}
+</script>
+
 <!-- TRIP LIST MODAL -->
 <div id="trip-list-modal">
   <div id="trip-list-box">
@@ -365,6 +521,7 @@
 
     <div id="trip-list-items"></div>
     <button class="trip-new-btn" onclick="startNewTrip()">➕ New Trip</button>
+    <button class="trip-new-btn" style="margin-top:10px;background:#f0c94e;color:#1a3a5c" onclick="openJournalList()">📖 Holiday Journal</button>
 
     <div id="share-link-box" style="display:none;margin-top:14px;background:#f0f7ff;border:2px solid var(--sky);border-radius:12px;padding:12px;">
       <p style="font-size:0.72rem;color:#556;margin-bottom:8px;">🔗 Copy this link and send it via WhatsApp, text, or email:</p>
