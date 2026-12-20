@@ -406,9 +406,9 @@ function openJournalList(){
     if(!ok)h+='<p style="color:#c0392b;font-size:.8rem">Couldn\'t reach the database — journal-only trips unavailable right now.</p>';
     var all=getAllTrips().map(function(t){return {id:t.id,name:t.tripName,manual:false,t:t};}).concat(JN.manual.map(function(t){return {id:t.id,name:t.name,manual:true,t:t,range:jnRange(t.start,t.end)};}));
     if(!all.length)h+='<p style="color:#778;text-align:center">No trips yet.</p>';
-    all.forEach(function(x){h+='<div class="jn-row" style="display:flex;gap:12px;align-items:center" onclick="openJournal(\''+x.id+'\','+x.manual+')"><div class="jn-th" id="jn-th-'+x.id+'"></div><div><b>'+jnEsc(x.name)+'</b><small>'+(x.manual?'Journal-only '+jnEsc(x.range||''):'From itinerary')+'</small></div></div>';});
+    all.forEach(function(x){h+='<div class="jn-row" style="display:flex;gap:12px;align-items:center" onclick="openJournal(\''+x.id+'\','+x.manual+')"><div class="jn-th" id="jn-th-'+x.id+'"'+(x.t&&x.t.heroImage?' style="background-image:url(\''+x.t.heroImage+'\')"':'')+'></div><div><b>'+jnEsc(x.name)+'</b><small>'+(x.manual?'Journal-only '+jnEsc(x.range||''):'From itinerary')+'</small></div></div>';});
     jnShow(h);
-    jnLoadCovers(jnApplyCovers);
+    jnLoadCovers(function(){jnApplyCovers();jnBackfill(all.map(function(x){return x.id;}));});
   });
 }
 function closeJournal(){jnFlush();document.getElementById('jn-modal').classList.remove('show');}
@@ -448,6 +448,7 @@ function openJournal(id,manual){
       d.stops=d.stops.filter(function(s){return !s.src||!auto.length||auto.some(function(a){return a.src===s.src;})||s.text||(s.photos&&s.photos.length);});
       d.stops.sort(function(a,b){return (a.from||'9999').localeCompare(b.from||'9999');});
       JN.data=d;JN.ok=ok;renderJournal();
+      if(ok&&!JN.covers[trip.id])jnEnsureCover();
     };
     if(manual)finish([]);else jnItinStops(trip,finish);
   });
@@ -509,7 +510,12 @@ function jnAddPhotos(id,inp){
 
 var JN_COV='_journal_covers';
 JN.covers={};
-function jnLoadCovers(cb){jnGet(JN_COV,function(ok,d){if(ok){JN.covers=(d&&d.covers)||{};}cb&&cb();});}
+function jnLocalCovers(){try{return JSON.parse(localStorage.getItem('jnCovers_v1')||'{}');}catch(e){return {};}}
+function jnSaveLocal(c){try{localStorage.setItem('jnCovers_v1',JSON.stringify(c));}catch(e){}}
+function jnLoadCovers(cb){
+  JN.covers=jnLocalCovers();jnApplyCovers();
+  jnGet(JN_COV,function(ok,d){if(ok){var c=jnLocalCovers(),sv=(d&&d.covers)||{};Object.keys(sv).forEach(function(k){c[k]=sv[k];});JN.covers=c;jnSaveLocal(c);}cb&&cb();});
+}
 function jnApplyCovers(){
   Object.keys(JN.covers).forEach(function(id){
     [document.getElementById('trip-thumb-'+id),document.getElementById('jn-th-'+id)].forEach(function(el){
@@ -526,16 +532,36 @@ function jnEnsureCover(){
   else if(cov.length>1)cov.slice(1).forEach(function(p){p.cover=false;});
   jnSyncCover();
 }
+function jnStoreCover(id,thumb,done){
+  var lc=jnLocalCovers();if(thumb)lc[id]=thumb;else delete lc[id];jnSaveLocal(lc);JN.covers=lc;jnApplyCovers();
+  jnGet(JN_COV,function(ok,d){
+    if(!ok){showToast('⚠️ Cover saved on this device only — couldn\'t reach database');done&&done();return;}
+    var c=(d&&d.covers)||{};
+    if(thumb)c[id]=thumb;else delete c[id];
+    jnPut(JN_COV,{covers:c},function(w){if(!w)showToast('⚠️ Cover saved on this device only');done&&done();});
+  });
+}
+// one-off, in the background: trips whose journal already has photos but no cover yet get the first photo
+function jnBackfill(ids){
+  var chk={};try{chk=JSON.parse(localStorage.getItem('jnChecked_v1')||'{}');}catch(e){}
+  var q=ids.filter(function(id){return !JN.covers[id]&&!chk[id];});
+  (function next(i){
+    if(i>=q.length)return;
+    jnGet('journal_'+q[i],function(ok,d){
+      if(!ok)return next(i+1);
+      var first=null,cp=null;
+      ((d&&d.stops)||[]).forEach(function(s){(s.photos||[]).forEach(function(p){if(!first)first=p;if(p.cover)cp=p;});});
+      var pick=cp||first;
+      if(!pick){return next(i+1);}
+      chk[q[i]]=1;try{localStorage.setItem('jnChecked_v1',JSON.stringify(chk));}catch(e){}
+      jnThumb(pick.d,function(t){if(t)jnStoreCover(q[i],t,function(){next(i+1);});else next(i+1);});
+    });
+  })(0);
+}
 function jnSyncCover(){
   var id=JN.cur.id,cp=null;
   JN.data.stops.forEach(function(s){(s.photos||[]).forEach(function(p){if(p.cover)cp=p;});});
-  var write=function(thumb){
-    jnGet(JN_COV,function(ok,d){
-      if(!ok)return;var c=(d&&d.covers)||{};
-      if(thumb)c[id]=thumb;else delete c[id];
-      JN.covers=c;jnPut(JN_COV,{covers:c});
-    });
-  };
+  var write=function(thumb){jnStoreCover(id,thumb);};
   if(cp)jnThumb(cp.d,function(t){if(t)write(t);});else write(null);
 }
 function jnSetCover(id,i){
@@ -3002,7 +3028,7 @@ function openTripList() {
   }
   document.getElementById('trip-list-modal').classList.add('show');
   loadPlanningNotes();
-  jnLoadCovers(jnApplyCovers);
+  jnLoadCovers(function(){jnApplyCovers();jnBackfill(trips.map(function(t){return t.id;}));});
   trips.forEach(function(t){ if (!t.heroImage) fetchAndCacheTripHeroImage(t); });
 }
 
