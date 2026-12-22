@@ -498,14 +498,21 @@ function jnDelStop(id){if(!JN.ok||!confirm('Remove this stop and its photos from
 function jnDelPhoto(id,i){if(!JN.ok)return;jnStop(id).photos.splice(i,1);jnEnsureCover();jnChanged();renderJournal();}
 function jnTag(id,i,v){if(!JN.ok)return;jnStop(id).photos[i].day=v;jnChanged();}
 function jnLb(id,i){document.getElementById('jn-lb-img').src=jnStop(id).photos[i].d;document.getElementById('jn-lb').classList.add('show');}
+function jnDraw(src,w,h,cb){
+  var sc=Math.min(1,1000/Math.max(w,h)),c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(w*sc));c.height=Math.max(1,Math.round(h*sc));
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+  var out=c.toDataURL('image/jpeg',0.7);c.width=c.height=0;cb(out);
+}
+// resize a photo to ~1000px JPEG; tries memory-light routes first, then falls back
 function jnShrink(file,cb){
-  var r=new FileReader();
-  r.onload=function(){var im=new Image();im.onload=function(){
-    var sc=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');
-    c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);c.getContext('2d').drawImage(im,0,0,c.width,c.height);
-    cb(c.toDataURL('image/jpeg',0.7));};
-    im.onerror=function(){cb(null);};im.src=r.result;};
-  r.onerror=function(){cb(null);};r.readAsDataURL(file);
+  var done=false,fin=function(v){if(!done){done=true;cb(v);}};
+  var viaImg=function(url,next){var im=new Image();im.onload=function(){try{jnDraw(im,im.naturalWidth||im.width,im.naturalHeight||im.height,function(o){if(url.indexOf('blob:')===0)URL.revokeObjectURL(url);fin(o);});}catch(e){if(url.indexOf('blob:')===0)URL.revokeObjectURL(url);next();}};im.onerror=function(){if(url.indexOf('blob:')===0)URL.revokeObjectURL(url);next();};im.src=url;};
+  var viaReader=function(){var r=new FileReader();r.onload=function(){viaImg(r.result,function(){fin(null);});};r.onerror=function(){fin(null);};try{r.readAsDataURL(file);}catch(e){fin(null);}};
+  var viaBlobUrl=function(){var u;try{u=URL.createObjectURL(file);}catch(e){return viaReader();}viaImg(u,viaReader);};
+  if(window.createImageBitmap){
+    createImageBitmap(file).then(function(bm){try{jnDraw(bm,bm.width,bm.height,function(o){if(bm.close)bm.close();fin(o);});}catch(e){viaBlobUrl();}}).catch(viaBlobUrl);
+  }else viaBlobUrl();
 }
 function jnAddPhotos(id,inp){
   if(!JN.ok)return;var files=Array.prototype.slice.call(inp.files),s=jnStop(id);if(!s||!files.length)return;
@@ -513,7 +520,7 @@ function jnAddPhotos(id,inp){
   (function next(i){
     if(i>=files.length){jnEnsureCover();jnChanged();renderJournal();
       if(JSON.stringify(JN.data).length>4500000)showToast('⚠️ Journal is getting large — consider fewer photos');return;}
-    jnShrink(files[i],function(d){if(d)s.photos.push({d:d,day:''});else showToast('Couldn\'t read '+files[i].name);next(i+1);});
+    jnShrink(files[i],function(d){if(d)s.photos.push({d:d,day:''});else showToast('Couldn\'t read '+(files[i].name||'photo')+(files[i].type?' ('+files[i].type+')':'')+' — if it\'s a cloud-only or HEIC photo, try saving it to the phone first');next(i+1);});
   })(0);
 }
 
