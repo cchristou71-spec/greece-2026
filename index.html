@@ -561,7 +561,8 @@ function jnLoadMeta(cb){
   JN.meta=jnLocalMeta();jnApplyMeta();
   jnGet(JN_META,function(ok,d){
     if(ok&&d){var m=jnLocalMeta(),sv=d;m.labels=(sv.labels||[]).concat((m.labels||[]).filter(function(l){return (sv.labels||[]).indexOf(l)<0;}));
-      m.trips=m.trips||{};Object.keys(sv.trips||{}).forEach(function(k){m.trips[k]=sv.trips[k];});JN.meta=m;jnSaveMeta(m);}
+      m.trips=m.trips||{};Object.keys(sv.trips||{}).forEach(function(k){m.trips[k]=sv.trips[k];});JN.meta=m;jnSaveMeta(m);
+      try{if(!localStorage.getItem('jnMig_sd')){localStorage.setItem('jnMig_sd','1');jnRemoveLabel('Sherri & Dan');}}catch(e){}}
     cb&&cb();});
 }
 function jnStoreMeta(fn,done){JN.mq.push([fn,done]);jnRunMq();}
@@ -603,7 +604,32 @@ function jnDates(x){
   return a?[a,b||a]:null;
 }
 function jnLocs(id){var m=JN.meta.trips[id]||{},o=[],seen={};(m.il||[]).concat(m.jl||[]).forEach(function(l){l=(l||'').trim();if(l&&!seen[l.toLowerCase()]){seen[l.toLowerCase()]=1;o.push(l);}});return o;}
-// itinerary trips: take overall dates + locations from the itinerary's hotels, once per page load
+// itinerary trips: overall dates + locations come from every dated item in the itinerary (hotels, flights, cruise days, etc.), once per page load
+function jnWalk(o,key,acc,depth){
+  if(o==null||depth>7)return;
+  var k=key||'';
+  if(typeof o==='string'){
+    var t=o.trim();
+    if((t.charAt(0)==='['||t.charAt(0)==='{')&&t.length>2){try{jnWalk(JSON.parse(t),k,acc,depth+1);}catch(e){}return;}
+    if(/^\d{4}-\d{2}-\d{2}$/.test(t)&&/date|check|return/i.test(k)&&!/updat|creat|modif|sav|doc|expir|birth|passport/i.test(k)&&t>'2000'&&t<'2100')(/check/i.test(k)?acc.hdates:acc.dates).push(t);
+    else if(t&&/(^|-)location$/i.test(k))acc.locs.push(t);
+    return;
+  }
+  if(typeof o!=='object')return;
+  Object.keys(o).forEach(function(x){jnWalk(o[x],x,acc,depth+1);});
+}
+function jnItinInfo(t,cb){
+  var ids=[t.g1DbId||'UK'];if(t.groupCount===2&&t.g2DbId)ids.push(t.g2DbId);
+  var acc={dates:[],hdates:[],locs:[]},got=0;
+  (function next(i){
+    if(i>=ids.length){
+      var ds=acc.hdates.length?acc.hdates:acc.dates; // hotel dates when present, otherwise any dates (flights, cruise, etc.)
+      if(!got||!ds.length)return cb(null);
+      ds.sort();return cb({d1:ds[0],d2:ds[ds.length-1],il:acc.locs});
+    }
+    jnGet(ids[i],function(ok,d){if(ok&&d){got++;jnWalk(d,'',acc,0);}next(i+1);});
+  })(0);
+}
 function jnRefreshDates(){
   if(JN.dsess)return;JN.dsess=1;
   var trips=getAllTrips(),res={};
@@ -612,13 +638,7 @@ function jnRefreshDates(){
       if(Object.keys(res).length)jnStoreMeta(function(m){Object.keys(res).forEach(function(id){var t=m.trips[id]||(m.trips[id]={});t.d1=res[id].d1;t.d2=res[id].d2;t.il=res[id].il;});});
       return;
     }
-    var tr=trips[i];
-    jnItinStops({t:tr},function(st){
-      if(st.length){var d1='',d2='',il=[];
-        st.forEach(function(x){if(x.from&&(!d1||x.from<d1))d1=x.from;var e=x.to||x.from;if(e&&e>d2)d2=e;if(x.loc)il.push(x.loc);});
-        res[tr.id]={d1:d1,d2:d2,il:il};}
-      next(i+1);
-    });
+    jnItinInfo(trips[i],function(r){if(r)res[trips[i].id]=r;next(i+1);});
   })(0);
 }
 function jnFy(v){JN.fy=v;jnDrawList();}
@@ -647,13 +667,18 @@ function jnDrawList(){
 function jnFilt(i){if(i<0){JN.filter=[];JN.fy='';JN.fl='';}else{var l=jnAllLabels()[i],k=JN.filter.indexOf(l);if(k>=0)JN.filter.splice(k,1);else JN.filter.push(l);}jnDrawList();}
 function jnLblRowHtml(){
   var cur=(JN.meta.trips[JN.cur.id]||{}).l||[];
-  return jnAllLabels().map(function(l,i){return '<span class="jn-chip'+(cur.indexOf(l)>=0?' on':'')+'" onclick="jnLbl('+i+')">'+jnEsc(l)+'</span>';}).join('')+'<span class="jn-chip" onclick="jnNewLabel()">➕ New label</span>';
+  return jnAllLabels().map(function(l,i){return '<span class="jn-chip'+(cur.indexOf(l)>=0?' on':'')+'" onclick="jnLbl('+i+')">'+jnEsc(l)+(JN_DEF_LABELS.indexOf(l)<0?' <b style="opacity:.6;margin-left:4px" onclick="event.stopPropagation();jnDelLabel('+i+')">×</b>':'')+'</span>';}).join('')+'<span class="jn-chip" onclick="jnNewLabel()">➕ New label</span>';
 }
 function jnSetLabel(id,l,on){
   jnStoreMeta(function(m){var t=m.trips[id]||(m.trips[id]={}),a=t.l||[],k=a.indexOf(l);
     if(on&&k<0)a.push(l);if(!on&&k>=0)a.splice(k,1);t.l=a;
     if(on&&JN_DEF_LABELS.indexOf(l)<0&&m.labels.indexOf(l)<0)m.labels.push(l);});
 }
+function jnRemoveLabel(label){
+  JN.filter=JN.filter.filter(function(l){return l!==label;});
+  jnStoreMeta(function(m){m.labels=(m.labels||[]).filter(function(l){return l!==label;});Object.keys(m.trips||{}).forEach(function(id){var t=m.trips[id];if(t.l)t.l=t.l.filter(function(l){return l!==label;});});});
+}
+function jnDelLabel(i){var l=jnAllLabels()[i];if(JN_DEF_LABELS.indexOf(l)>=0)return;if(confirm('Delete the label "'+l+'"? Trips keep everything else — only the label is removed.'))jnRemoveLabel(l);}
 function jnLbl(i){var l=jnAllLabels()[i],cur=(JN.meta.trips[JN.cur.id]||{}).l||[];jnSetLabel(JN.cur.id,l,cur.indexOf(l)<0);}
 function jnNewLabel(){
   var n=(prompt('New label name')||'').trim().slice(0,30);if(!n)return;
@@ -704,9 +729,9 @@ function jnFlush(){
     <h2>My Trips</h2>
     <p class="tl-sub">Select a trip to open, or create a new one. Tap 🔗 Share on any trip to send it to a friend.</p>
 
+    <button class="trip-new-btn" style="margin:0 0 14px;background:#f0c94e;color:#1a3a5c" onclick="openJournalList()">📖 Holiday Journal</button>
     <div id="trip-list-items"></div>
     <button class="trip-new-btn" onclick="startNewTrip()">➕ New Trip</button>
-    <button class="trip-new-btn" style="margin-top:10px;background:#f0c94e;color:#1a3a5c" onclick="openJournalList()">📖 Holiday Journal</button>
 
     <div id="share-link-box" style="display:none;margin-top:14px;background:#f0f7ff;border:2px solid var(--sky);border-radius:12px;padding:12px;">
       <p style="font-size:0.72rem;color:#556;margin-bottom:8px;">🔗 Copy this link and send it via WhatsApp, text, or email:</p>
@@ -827,7 +852,8 @@ function jnFlush(){
     <button class="group-toggle-btn active" id="btn-UK" onclick="selectGroup('UK')"><img src="https://flagcdn.com/w40/gb.png" alt="🇬🇧" class="flag-img"> Carolyn &amp; Cos</button>
     <div class="group-toggle-divider"></div>
     <button class="group-toggle-btn" id="btn-US" onclick="selectGroup('US')"><img src="https://flagcdn.com/w40/us.png" alt="🇺🇸" class="flag-img"> Sherri &amp; Dan</button>
-    <button id="copy-trip-btn" onclick="copyWholeTrip()" title="Copy all data to other group" style="display:none;margin-left:auto;background:#1a3a5c;color:#f0c94e;border:none;border-radius:8px;padding:5px 10px;font-size:0.7rem;font-weight:700;cursor:pointer;font-family:Montserrat,sans-serif;white-space:nowrap;">⧉ Copy All →</button>
+    <button onclick="openJournalList()" title="Holiday Journal" style="margin-left:auto;background:#f0c94e;color:#1a3a5c;border:none;border-radius:8px;padding:5px 10px;font-size:0.8rem;font-weight:700;cursor:pointer;white-space:nowrap;">📖 Journal</button>
+    <button id="copy-trip-btn" onclick="copyWholeTrip()" title="Copy all data to other group" style="display:none;margin-left:6px;background:#1a3a5c;color:#f0c94e;border:none;border-radius:8px;padding:5px 10px;font-size:0.7rem;font-weight:700;cursor:pointer;font-family:Montserrat,sans-serif;white-space:nowrap;">⧉ Copy All →</button>
   </div>
   <nav class="tab-bar">
     <button class="active" onclick="showTab('summary',this)">📋 Summary</button>
@@ -3118,7 +3144,7 @@ function openTripList() {
   var isOriginalOwner = isOriginalGreeceOwner();
   var hasGreece = trips.some(function(t){ return t.id === 'greece2026'; });
   var restoreBtn = '';
-  var fixBtn = (hasGreece && isOriginalOwner) ? '<button onclick="restoreUKBakedData()" style="width:100%;padding:10px;background:#fee2e2;color:#c0392b;border:2px solid #f5b5b5;border-radius:10px;font-family:Montserrat,sans-serif;font-weight:700;font-size:0.78rem;cursor:pointer;margin-bottom:12px;">🆘 Restore Greece UK data from backup</button>' : '';
+  var fixBtn = ''; // Greece restore button hidden — issue resolved
 
   var defaultId = getDefaultTrip();
   if (!trips.length) {
