@@ -520,12 +520,42 @@ function jnLoadHeic(cb){
   sc.onload=function(){cb(!!window.heic2any);};sc.onerror=function(){cb(false);};document.head.appendChild(sc);
 }
 // phones that can't open HEIC/HEIF natively: convert it to JPEG in the browser, then shrink as normal
+// second HEIC decoder (newer libheif) for files the first one can't convert
+function jnLoadLibheif(cb){
+  if(window.libheif&&window.libheif.__jn)return cb(window.libheif.__jn);
+  var sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/libheif-js@1.19.8/libheif-wasm/libheif-bundle.js';
+  sc.onload=function(){try{var m=window.libheif();window.libheif.__jn=m;cb(m);}catch(e){cb(null);}};
+  sc.onerror=function(){cb(null);};document.head.appendChild(sc);
+}
+function jnHeifDecode(file,cb){
+  jnLoadLibheif(function(lib){
+    if(!lib)return cb(null);
+    var r=new FileReader();
+    r.onerror=function(){cb(null);};
+    r.onload=function(){
+      try{
+        var data=new lib.HeifDecoder().decode(new Uint8Array(r.result));
+        if(!data||!data.length)return cb(null);
+        var img=data[0],w=img.get_width(),h=img.get_height(),c=document.createElement('canvas');
+        c.width=w;c.height=h;var ctx=c.getContext('2d'),id=ctx.createImageData(w,h);
+        img.display(id,function(d){
+          if(!d){return cb(null);}
+          ctx.putImageData(d,0,0);
+          c.toBlob(function(bl){c.width=c.height=0;if(!bl)return cb(null);jnShrinkRaw(bl,cb);},'image/jpeg',0.9);
+        });
+      }catch(e){cb(null);}
+    };
+    r.readAsArrayBuffer(file);
+  });
+}
+// phones that can't open HEIC/HEIF natively: try the browser, then two in-browser converters
 function jnShrink(file,cb){
   jnShrinkRaw(file,function(d){
     if(d)return cb(d);
+    var viaLib=function(){jnHeifDecode(file,cb);};
     jnLoadHeic(function(ok){
-      if(!ok)return cb(null);
-      try{heic2any({blob:file,toType:'image/jpeg',quality:0.8}).then(function(res){jnShrinkRaw(Array.isArray(res)?res[0]:res,cb);}).catch(function(){cb(null);});}catch(e){cb(null);}
+      if(!ok)return viaLib();
+      try{heic2any({blob:file,toType:'image/jpeg',quality:0.8}).then(function(res){jnShrinkRaw(Array.isArray(res)?res[0]:res,function(o){if(o)cb(o);else viaLib();});}).catch(viaLib);}catch(e){viaLib();}
     });
   });
 }
