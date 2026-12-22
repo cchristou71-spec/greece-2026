@@ -611,12 +611,12 @@ function jnWalk(o,key,acc,depth){
   if(typeof o==='string'){
     var t=o.trim();
     if((t.charAt(0)==='['||t.charAt(0)==='{')&&t.length>2){try{jnWalk(JSON.parse(t),k,acc,depth+1);}catch(e){}return;}
-    if(/^\d{4}-\d{2}-\d{2}$/.test(t)&&/date|check|return/i.test(k)&&!/updat|creat|modif|sav|doc|expir|birth|passport/i.test(k)&&t>'2000'&&t<'2100')(/check/i.test(k)?acc.hdates:acc.dates).push(t);
+    if(/^\d{4}-\d{2}-\d{2}$/.test(t)&&/date|check|return/i.test(k)&&!/updat|creat|modif|sav|doc|expir|birth|passport|today/i.test(k)&&t>'2000'&&t<'2100')(/check/i.test(k)?acc.hdates:acc.dates).push(t);
     else if(t&&/(^|-)location$/i.test(k))acc.locs.push(t);
     return;
   }
   if(typeof o!=='object')return;
-  Object.keys(o).forEach(function(x){jnWalk(o[x],x,acc,depth+1);});
+  Object.keys(o).forEach(function(x){if(depth===0&&x.charAt(0)==='_'&&x!=='_cruiseDays')return;jnWalk(o[x],x,acc,depth+1);});
 }
 function jnItinInfo(t,cb){
   var ids=[t.g1DbId||'UK'];if(t.groupCount===2&&t.g2DbId)ids.push(t.g2DbId);
