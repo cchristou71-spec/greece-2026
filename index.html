@@ -440,7 +440,7 @@ function jnItinStops(trip,cb){
 function openJournal(id,manual){
   var trip=manual?{id:id,manual:true,t:JN.manual.filter(function(m){return m.id===id;})[0]}:{id:id,t:getTripById(id)};
   if(!trip.t)return;
-  JN.cur=trip;JN.ok=false;
+  JN.cur=trip;JN.ok=false;JN.err='';
   jnShow('<p style="text-align:center;color:#778">Loading journal…</p>');
   jnGet('journal_'+id,function(ok,saved){
     var finish=function(auto){
@@ -466,7 +466,7 @@ function jnDays(s){
 }
 function renderJournal(){
   var name=JN.cur.manual?JN.cur.t.name:JN.cur.t.tripName;
-  var h='<div class="jn-top"><button class="jn-btn alt" onclick="closeJournal();openJournalList()">← Journals</button><h2>'+jnEsc(name)+'</h2></div>'+(JN.cur.manual?'<div class="jn-card" style="padding:10px"><input value="'+jnEsc(JN.cur.t.name)+'" placeholder="Trip name" onchange="jnEditTrip(\'name\',this.value)" style="margin-bottom:8px"><div class="jn-dates" style="margin:0"><input type="date" value="'+jnEsc(JN.cur.t.start)+'" onchange="jnEditTrip(\'start\',this.value)"><input type="date" value="'+jnEsc(JN.cur.t.end)+'" onchange="jnEditTrip(\'end\',this.value)"></div></div>':'')+'<div id="jn-lblrow" class="jn-lblrow" style="margin:8px 0">'+jnLblRowHtml()+'</div><div id="jn-status">'+(JN.ok?'':'⚠️ Couldn\'t load saved journal — editing disabled to protect it. Close and retry.')+'</div>';
+  var h='<div class="jn-top"><button class="jn-btn alt" onclick="closeJournal();openJournalList()">← Journals</button><h2>'+jnEsc(name)+'</h2></div>'+(JN.cur.manual?'<div class="jn-card" style="padding:10px"><input value="'+jnEsc(JN.cur.t.name)+'" placeholder="Trip name" onchange="jnEditTrip(\'name\',this.value)" style="margin-bottom:8px"><div class="jn-dates" style="margin:0"><input type="date" value="'+jnEsc(JN.cur.t.start)+'" onchange="jnEditTrip(\'start\',this.value)"><input type="date" value="'+jnEsc(JN.cur.t.end)+'" onchange="jnEditTrip(\'end\',this.value)"></div></div>':'')+'<div id="jn-lblrow" class="jn-lblrow" style="margin:8px 0">'+jnLblRowHtml()+'</div>'+(JN.err?'<div style="background:#fdecea;color:#c0392b;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:.78rem">⚠️ '+jnEsc(JN.err)+' <b style="float:right;cursor:pointer" onclick="JN.err=\'\';renderJournal()">×</b></div>':'')+'<div id="jn-status">'+(JN.ok?'':'⚠️ Couldn\'t load saved journal — editing disabled to protect it. Close and retry.')+'</div>';
   JN.data.stops.forEach(function(s){
     h+='<div class="jn-card"><input class="jn-loc" value="'+jnEsc(s.loc)+'" placeholder="Location" oninput="jnSet(\''+s.id+'\',\'loc\',this.value,1)">'
      +'<div class="jn-dates"><input type="date" value="'+jnEsc(s.from)+'" onchange="jnSet(\''+s.id+'\',\'from\',this.value,1,1)"><input type="date" value="'+jnEsc(s.to)+'" onchange="jnSet(\''+s.id+'\',\'to\',this.value,1,1)"></div>'
@@ -505,7 +505,7 @@ function jnDraw(src,w,h,cb){
   var out=c.toDataURL('image/jpeg',0.7);c.width=c.height=0;cb(out);
 }
 // resize a photo to ~1000px JPEG; tries memory-light routes first, then falls back
-function jnShrink(file,cb){
+function jnShrinkRaw(file,cb){
   var done=false,fin=function(v){if(!done){done=true;cb(v);}};
   var viaImg=function(url,next){var im=new Image();im.onload=function(){try{jnDraw(im,im.naturalWidth||im.width,im.naturalHeight||im.height,function(o){if(url.indexOf('blob:')===0)URL.revokeObjectURL(url);fin(o);});}catch(e){if(url.indexOf('blob:')===0)URL.revokeObjectURL(url);next();}};im.onerror=function(){if(url.indexOf('blob:')===0)URL.revokeObjectURL(url);next();};im.src=url;};
   var viaReader=function(){var r=new FileReader();r.onload=function(){viaImg(r.result,function(){fin(null);});};r.onerror=function(){fin(null);};try{r.readAsDataURL(file);}catch(e){fin(null);}};
@@ -514,13 +514,29 @@ function jnShrink(file,cb){
     createImageBitmap(file).then(function(bm){try{jnDraw(bm,bm.width,bm.height,function(o){if(bm.close)bm.close();fin(o);});}catch(e){viaBlobUrl();}}).catch(viaBlobUrl);
   }else viaBlobUrl();
 }
+function jnLoadHeic(cb){
+  if(window.heic2any)return cb(true);
+  var sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/heic2any/0.0.4/heic2any.min.js';
+  sc.onload=function(){cb(!!window.heic2any);};sc.onerror=function(){cb(false);};document.head.appendChild(sc);
+}
+// phones that can't open HEIC/HEIF natively: convert it to JPEG in the browser, then shrink as normal
+function jnShrink(file,cb){
+  jnShrinkRaw(file,function(d){
+    if(d)return cb(d);
+    jnLoadHeic(function(ok){
+      if(!ok)return cb(null);
+      try{heic2any({blob:file,toType:'image/jpeg',quality:0.8}).then(function(res){jnShrinkRaw(Array.isArray(res)?res[0]:res,cb);}).catch(function(){cb(null);});}catch(e){cb(null);}
+    });
+  });
+}
 function jnAddPhotos(id,inp){
   if(!JN.ok)return;var files=Array.prototype.slice.call(inp.files),s=jnStop(id);if(!s||!files.length)return;
-  showToast('Adding '+files.length+' photo(s)…');
+  showToast('Adding '+files.length+' photo(s)… (HEIC photos take a little longer)');
+  var bad=[];JN.err='';
   (function next(i){
-    if(i>=files.length){jnEnsureCover();jnChanged();renderJournal();
+    if(i>=files.length){jnEnsureCover();jnChanged();if(bad.length)JN.err='Couldn\'t read: '+bad.join(', ')+'. Try saving them as JPEG or to the phone first.';renderJournal();
       if(JSON.stringify(JN.data).length>4500000)showToast('⚠️ Journal is getting large — consider fewer photos');return;}
-    jnShrink(files[i],function(d){if(d)s.photos.push({d:d,day:''});else showToast('Couldn\'t read '+(files[i].name||'photo')+(files[i].type?' ('+files[i].type+')':'')+' — if it\'s a cloud-only or HEIC photo, try saving it to the phone first');next(i+1);});
+    jnShrink(files[i],function(d){if(d)s.photos.push({d:d,day:''});else bad.push((files[i].name||'photo')+(files[i].type?' ('+files[i].type+')':''));next(i+1);});
   })(0);
 }
 
